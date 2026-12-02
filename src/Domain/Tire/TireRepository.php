@@ -136,13 +136,14 @@ final class TireRepository
     public function allSeasons(): array
     {
         try {
-            $rows = $this->db->select('tires_seasons', ['id', 'season'], ['id' => [1, 2, 3]]) ?? [];
+            // 4 „Nieklasyfikowana sezonowo”: tak leżą opony moto, ciężarowe, rolnicze i przemysłowe (AKN-998)
+            $rows = $this->db->select('tires_seasons', ['id', 'season'], ['id' => [1, 2, 3, 4]]) ?? [];
 
             if (empty($rows)) {
                 return [];
             }
 
-            $order = [1 => 0, 2 => 1, 3 => 2];
+            $order = [1 => 0, 2 => 1, 3 => 2, 4 => 3];
             usort(
                 $rows,
                 static fn (array $a, array $b): int =>

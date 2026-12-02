@@ -6,7 +6,7 @@ $base = rtrim(dirname($_SERVER['SCRIPT_NAME']), '/');
 
 /**
  * Returns inline SVG + label for a given season ID.
- * IDs: 1 = Letnia, 2 = Zimowa, 3 = Całoroczna
+ * IDs: 1 = Letnia, 2 = Zimowa, 3 = Całoroczna; 4 = Nieklasyfikowana sezonowo nie ma ikony
  */
 $svgFiles = [
     1 => __DIR__ . '/sunny.svg',
@@ -88,7 +88,7 @@ ob_start();
                                             1 => 'peer-checked:ring-orange-400 peer-checked:bg-orange-50',
                                             2 => 'peer-checked:ring-blue-400  peer-checked:bg-blue-50',
                                             3 => 'peer-checked:ring-teal-400  peer-checked:bg-teal-50',
-                                            default => 'peer-checked:ring-neutral',
+                                            default => 'peer-checked:ring-slate-400 peer-checked:bg-slate-100',
                                         };
                                     ?>
                                     <label for="<?= $inputId ?>" class="cursor-pointer" title="<?= $seasonName ?>">
@@ -99,7 +99,7 @@ ob_start();
                                                class="sr-only peer"
                                                <?= $chosen === $sid ? 'checked' : '' ?>
                                                required>
-                                        <div class="w-16 h-16 rounded-xl border-2 border-base-300 ring-2 ring-transparent
+                                        <div class="min-w-16 h-16 rounded-xl border-2 border-base-300 ring-2 ring-transparent
                                                     transition-all <?= $ringClasses ?>
                                                     hover:border-base-400">
                                             <?= $seasonIcon($sid, $season['season']) ?>
