@@ -43,7 +43,8 @@ $usage = <<<CLI
 
     Opcje kroku 4 jak domyślne w formularzu: etykieta EU i oznaczenia — tak.
     Plik z modelem bez sezonu, z niejednoznacznym bieżnikiem albo z producentem
-    spoza bazy jest odrzucany w całości; reszta plików idzie dalej.
+    spoza bazy jest odrzucany w całości; reszta plików idzie dalej. Pliki, które
+    dają temu samemu nowemu modelowi różne sezony, są odrzucane wszystkie.
     CLI;
 
 $restIndex = 0;
@@ -99,25 +100,14 @@ foreach ($files as $file) {
 $runner = null;
 $parser = new CsvParser();
 $processor = new ImportProcessor($repo, Bootstrap::logger());
-$used = [];
-$ignored = [];
-$rejected = [];
-$done = 0;
+$shortcuts = Bootstrap::vehicleTypeShortcuts();
+$files = array_values(array_unique($files));
 
-printf("Baza: %s, %d plików, %s\n\n", is_string($_ENV['DB_NAME'] ?? null) ? $_ENV['DB_NAME'] : '?', count($files), $apply ? 'ZAPIS' : 'tylko plan (bez --apply)');
-
-foreach ($files as $file) {
-    $name = basename($file);
-
-    try {
-        $rows = $parser->parseFile($file);
-    } catch (RuntimeException $e) {
-        $rejected[$name] = ['nie da się sparsować: ' . $e->getMessage()];
-        printf("== %s: ODRZUCONY — %s\n", $name, $rejected[$name][0]);
-        continue;
-    }
-
-    $models = $parser->extractUniqueModels($rows);
+/**
+ * @param TireRow[]               $rows
+ * @param array<array-key, mixed> $models
+ */
+$plan = static function (array $rows, array $models) use ($repo, $seasons, $shortcuts, $overrides): DefaultMapping {
     $producerNames = array_values(array_unique(array_map(static fn (TireRow $row): string => $row->producerName, $rows)));
     $treadsByProducer = [];
 
@@ -129,22 +119,64 @@ foreach ($files as $file) {
         }
     }
 
-    $default = DefaultMapping::build($models, $producerNames, $treadsByProducer, $seasons, Bootstrap::vehicleTypeShortcuts(), $overrides);
-    $new = $default->newModels();
+    return DefaultMapping::build($models, $producerNames, $treadsByProducer, $seasons, $shortcuts, $overrides);
+};
 
-    // sezon z --season liczy się tylko dla nowego modelu; istniejący ma swój
-    $used += array_intersect_key($overrides, $new);
+// plan wszystkich plików na stanie bazy sprzed zapisu: z --apply kolejny plik widzi
+// bieżniki założone przez poprzedni, więc sprzeczne sezony trzeba złapać tu
+$parsed = [];
+$plans = [];
+$rejected = [];
 
-    foreach (array_intersect_key($overrides, $new) as $key => $seasonId) {
-        if (RowField::integer($new[$key], 'season_id') !== $seasonId) {
-            $ignored[$key] = true;
-        }
+foreach ($files as $file) {
+    try {
+        $rows = $parser->parseFile($file);
+    } catch (RuntimeException $e) {
+        $rejected[$file] = ['nie da się sparsować: ' . $e->getMessage()];
+        continue;
     }
 
-    if ($rows === [] || $default->problems !== []) {
-        $rejected[$name] = $rows === [] ? ['brak poprawnych wierszy'] : $default->problems;
-        printf("== %s: ODRZUCONY\n", $name);
-        foreach ($rejected[$name] as $problem) {
+    $parsed[$file] = ['rows' => $rows, 'models' => $parser->extractUniqueModels($rows)];
+    $plans[$file] = $plan($rows, $parsed[$file]['models']);
+}
+
+$conflicts = DefaultMapping::seasonConflicts(
+    array_filter($plans, static fn (DefaultMapping $p): bool => $p->problems === []),
+    $seasonNames,
+);
+$used = [];
+$ignored = [];
+
+foreach ($plans as $file => $filePlan) {
+    // sezon z --season liczy się tylko dla nowego modelu; istniejący ma swój
+    $used += array_intersect_key($overrides, $filePlan->newModels());
+
+    foreach ($filePlan->ignoredOverrides as $key) {
+        $ignored[$key][] = $file;
+    }
+}
+
+$done = 0;
+
+printf("Baza: %s, %d plików, %s\n\n", is_string($_ENV['DB_NAME'] ?? null) ? $_ENV['DB_NAME'] : '?', count($files), $apply ? 'ZAPIS' : 'tylko plan (bez --apply)');
+
+foreach ($files as $file) {
+    if (!isset($parsed[$file])) {
+        printf("== %s: ODRZUCONY — %s\n", $file, $rejected[$file][0] ?? '?');
+        continue;
+    }
+
+    ['rows' => $rows, 'models' => $models] = $parsed[$file];
+    // z --apply mapowanie od nowa, bo poprzedni plik mógł założyć bieżnik; odrzucenie z planu
+    // zostaje, inaczej plik czekający na sezon przeszedłby na bieżniku z cudzym sezonem
+    $default = $apply ? $plan($rows, $models) : $plans[$file];
+    $new = $default->newModels();
+    $problems = array_values(array_unique([...$plans[$file]->problems, ...$default->problems, ...($conflicts[$file] ?? [])]));
+
+    if ($rows === [] || $problems !== []) {
+        $rejected[$file] = $rows === [] ? ['brak poprawnych wierszy'] : $problems;
+        printf("== %s: ODRZUCONY\n", $file);
+        foreach ($rejected[$file] as $problem) {
             echo "   ! {$problem}\n";
         }
         continue;
@@ -153,7 +185,7 @@ foreach ($files as $file) {
     $preview = $processor->preview($file, $default->mapping);
     printf(
         "== %s: %d wierszy — nowe %d, istniejące %d, pominięte %d | modele: %d, w tym nowe %d\n",
-        $name, count($rows), $preview['will_create'], $preview['will_update'], $preview['will_skip'], count($models), count($new),
+        $file, count($rows), $preview['will_create'], $preview['will_update'], $preview['will_skip'], count($models), count($new),
     );
 
     foreach ($new as $model) {
@@ -166,7 +198,7 @@ foreach ($files as $file) {
 
     $runner ??= new ImportRunner(Bootstrap::pdo(), $repo, new ImportHistoryRepository(), Bootstrap::logger());
     $uuid = ImportSession::uuid4();
-    Bootstrap::logger()->info('CLI import', ['uuid' => $uuid, 'file' => $name, 'rows' => count($rows)]);
+    Bootstrap::logger()->info('CLI import', ['uuid' => $uuid, 'file' => $file, 'rows' => count($rows)]);
 
     for ($attempt = 1; ; ++$attempt) {
         try {
@@ -174,14 +206,14 @@ foreach ($files as $file) {
             break;
         } catch (ImportAborted $e) {
             if ($attempt > $retries) {
-                fwrite(STDERR, "   ✗ {$name}: {$e->getMessage()} — wycofany, poddaję się po {$attempt} próbach" . PHP_EOL);
+                fwrite(STDERR, "   ✗ {$file}: {$e->getMessage()} — wycofany, poddaję się po {$attempt} próbach" . PHP_EOL);
                 exit(1);
             }
 
             echo "   ↻ wycofany ({$e->getMessage()}), próba " . ($attempt + 1) . "\n";
             sleep(2);
         } catch (Throwable $e) {
-            fwrite(STDERR, "   ✗ {$name}: {$e->getMessage()} — wycofany, przerywam" . PHP_EOL);
+            fwrite(STDERR, "   ✗ {$file}: {$e->getMessage()} — wycofany, przerywam" . PHP_EOL);
             exit(1);
         }
     }
@@ -201,8 +233,8 @@ foreach (array_diff_key($overrides, $used) as $key => $_) {
     echo "\nUwaga: --season „{$key}” nie pasuje do żadnego nowego modelu w podanych plikach.\n";
 }
 
-foreach (array_keys($ignored) as $key) {
-    echo "\nUwaga: --season „{$key}” pominięty — opony tego modelu nie mają sezonu, dostaje „Nieklasyfikowana sezonowo”.\n";
+foreach ($ignored as $key => $inFiles) {
+    echo "\nUwaga: --season „{$key}” pominięty w " . implode(', ', $inFiles) . " — opony tego modelu nie mają sezonu, dostaje „Nieklasyfikowana sezonowo”.\n";
 }
 
 printf("\n%s: %d, odrzucone: %d%s\n", $apply ? 'Zaimportowane' : 'Do importu', $apply ? $done : count($files) - count($rejected), count($rejected), $rejected === [] ? '' : ' (' . implode(', ', array_keys($rejected)) . ')');

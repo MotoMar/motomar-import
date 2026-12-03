@@ -116,7 +116,95 @@ it('gives a model of seasonless tires the unclassified season whatever the file 
     );
 
     expect($mapping->problems)->toBe([])
-        ->and($mapping->newModels()['Avon|AM43']['season_id'])->toBe(4);
+        ->and($mapping->newModels()['Avon|AM43']['season_id'])->toBe(4)
+        ->and($mapping->ignoredOverrides)->toBe(['Avon|AM43']);
+});
+
+it('reports --season as ignored for a seasonless model even when it names the unclassified season', function (): void {
+    $mapping = DefaultMapping::build(
+        ['Avon|AM43' => csvModel('Avon', 'AM43', [], ['M' => 1])],
+        ['Avon'],
+        ['Avon' => []],
+        mappingSeasons(), vehicleTypeShortcuts(),
+        ['Avon|AM43' => 4],
+    );
+
+    expect($mapping->ignoredOverrides)->toBe(['Avon|AM43']);
+});
+
+it('does not report --season as ignored when the model takes it', function (): void {
+    $mapping = DefaultMapping::build(
+        ['Avon|AM43' => csvModel('Avon', 'AM43', [], ['M' => 1, 'O' => 1])],
+        ['Avon'],
+        ['Avon' => []],
+        mappingSeasons(), vehicleTypeShortcuts(),
+        ['Avon|AM43' => 2],
+    );
+
+    expect($mapping->ignoredOverrides)->toBe([])
+        ->and($mapping->newModels()['Avon|AM43']['season_id'])->toBe(2);
+});
+
+/**
+ * @param array<string, int> $vehicleTypes
+ * @param array<string, int> $overrides
+ */
+function avonPlan(string $model, array $vehicleTypes, array $overrides = []): DefaultMapping
+{
+    return DefaultMapping::build(
+        ["Avon|{$model}" => csvModel('Avon', $model, [], $vehicleTypes)],
+        ['Avon'],
+        ['Avon' => []],
+        mappingSeasons(), vehicleTypeShortcuts(),
+        $overrides,
+    );
+}
+
+/** @return array<int, string> */
+function conflictSeasonNames(): array
+{
+    return [1 => 'Letnia', 2 => 'Zimowa', 3 => 'Całoroczna', 4 => 'Nieklasyfikowana sezonowo'];
+}
+
+/** @param list<string> $order */
+it('rejects both files that give one new model different seasons, in either order', function (array $order): void {
+    // review PR #15: plik moto daje 4, plik z wierszem osobowym bierze Zimową z --season, a przy zapisie drugi dziedziczyłby sezon pierwszego
+    $types = ['moto.csv' => ['M' => 1], 'mixed.csv' => ['O' => 1]];
+    $plans = [];
+
+    foreach ($order as $file) {
+        $plans[$file] = avonPlan('AM43', $types[$file], ['Avon|AM43' => 2]);
+    }
+
+    $conflicts = DefaultMapping::seasonConflicts($plans, conflictSeasonNames());
+
+    expect(array_keys($conflicts))->toEqualCanonicalizing(['moto.csv', 'mixed.csv'])
+        ->and($conflicts['moto.csv'][0])->toContain('Avon / AM43')
+        ->and($conflicts['moto.csv'][0])->toContain('moto.csv: Nieklasyfikowana sezonowo')
+        ->and($conflicts['moto.csv'][0])->toContain('mixed.csv: Zimowa')
+        ->and($conflicts['mixed.csv'])->toBe($conflicts['moto.csv']);
+})->with([
+    'moto first'  => [['moto.csv', 'mixed.csv']],
+    'mixed first' => [['mixed.csv', 'moto.csv']],
+]);
+
+it('matches a new model across files regardless of the case of its name', function (): void {
+    $conflicts = DefaultMapping::seasonConflicts([
+        'a.csv' => avonPlan('AM43', ['M' => 1]),
+        'b.csv' => avonPlan('am43', ['O' => 1], ['Avon|am43' => 1]),
+    ], conflictSeasonNames());
+
+    expect(array_keys($conflicts))->toBe(['a.csv', 'b.csv']);
+});
+
+it('lets files through when they agree on the season of a new model', function (): void {
+    $conflicts = DefaultMapping::seasonConflicts([
+        'moto.csv'    => avonPlan('AM43', ['M' => 1]),
+        'skutery.csv' => avonPlan('AM43', ['S' => 2]),
+        'mixed.csv'   => avonPlan('AM43', ['O' => 1], ['Avon|AM43' => 4]),
+    ], conflictSeasonNames());
+
+    expect($conflicts)->toBe([]);
 });
 
 it('lets a model with passenger rows among motorcycle rows choose its season', function (): void {

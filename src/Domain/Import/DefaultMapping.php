@@ -19,10 +19,12 @@ final readonly class DefaultMapping
     /**
      * @param array<string, array<string, mixed>> $mapping  w kształcie, który zapisuje kreator po kroku 3
      * @param list<string>                        $problems
+     * @param list<string>                        $ignoredOverrides klucze z `$seasonOverrides` przy modelach bez sezonu, które sezonu z zewnątrz nie biorą
      */
     private function __construct(
         public array $mapping,
         public array $problems,
+        public array $ignoredOverrides = [],
     ) {
     }
 
@@ -38,6 +40,7 @@ final readonly class DefaultMapping
     {
         $mapping  = [];
         $problems = [];
+        $ignored  = [];
 
         foreach (array_unique(array_merge($producerNames, array_map(
             static fn (mixed $m): string => is_array($m) ? RowField::text(RowField::normalise($m), 'producer_name') : '',
@@ -89,6 +92,10 @@ final readonly class DefaultMapping
             $suggestion = SeasonSuggestion::forModel($model, $seasons, $vehicleTypeShortcuts);
             $seasonId   = $suggestion->fixed ? $suggestion->seasonId : ($seasonOverrides[$key] ?? $suggestion->seasonId);
 
+            if ($suggestion->fixed && array_key_exists($key, $seasonOverrides)) {
+                $ignored[] = $key;
+            }
+
             if ($seasonId === null) {
                 $given      = $counts === [] ? 'plik nie podaje sezonu' : 'plik podaje ' . json_encode($counts, JSON_UNESCAPED_UNICODE);
                 $problems[] = "{$producerName} / {$modelName}: nowy model bez rozstrzygniętego sezonu ({$given})";
@@ -105,7 +112,56 @@ final readonly class DefaultMapping
             ];
         }
 
-        return new self($mapping, $problems);
+        return new self($mapping, $problems, $ignored);
+    }
+
+    /**
+     * Nowe modele, którym pliki jednego przebiegu dają różne sezony.
+     *
+     * Pierwszy zapisany plik zakłada bieżnik, a kolejny trafia już na istniejący
+     * i dziedziczy jego sezon: bez tej kontroli sezon ustalałaby kolejność plików
+     * i plan nie zgadzałby się z zapisem (review PR #15). Modele porównujemy tak,
+     * jak `build()` szuka bieżnika: nazwa bez względu na wielkość liter.
+     *
+     * @param array<string, self>   $plans       nazwa pliku → plan liczony na stanie bazy sprzed przebiegu
+     * @param array<int, string>    $seasonNames id sezonu → nazwa, do komunikatu
+     *
+     * @return array<string, list<string>> nazwa pliku → problemy; plik z problemem nie może iść, inaczej konflikt wróci przy zapisie
+     */
+    public static function seasonConflicts(array $plans, array $seasonNames): array
+    {
+        $decisions = [];
+
+        foreach ($plans as $file => $plan) {
+            foreach ($plan->newModels() as $model) {
+                $producerName = RowField::text($model, 'producer_name');
+                $modelName    = RowField::text($model, 'model_name');
+                $identity     = mb_strtolower($producerName) . '|' . strtolower($modelName);
+
+                $decisions[$identity]['label'] ??= "{$producerName} / {$modelName}";
+                $decisions[$identity]['files'][$file] = RowField::integer($model, 'season_id');
+            }
+        }
+
+        $problems = [];
+
+        foreach ($decisions as $decision) {
+            if (count(array_unique($decision['files'])) < 2) {
+                continue;
+            }
+
+            $seen = implode(', ', array_map(
+                static fn (string $file, int $seasonId): string => "{$file}: " . ($seasonNames[$seasonId] ?? "sezon {$seasonId}"),
+                array_keys($decision['files']),
+                $decision['files'],
+            ));
+
+            foreach (array_keys($decision['files']) as $file) {
+                $problems[$file][] = "{$decision['label']}: pliki dają nowemu modelowi różne sezony ({$seen}); rozstrzygnij to --season";
+            }
+        }
+
+        return $problems;
     }
 
     /** @return array<string, array<string, mixed>> */
