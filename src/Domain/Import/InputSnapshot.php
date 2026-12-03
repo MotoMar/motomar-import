@@ -37,14 +37,13 @@ final class InputSnapshot
         $snapshot = new self($dir, []);
 
         foreach ($files as $i => $file) {
-            $copy = "{$dir}/{$i}.csv";
+            // w rejestrze przed zapisem: copy() potrafi zapisać część pliku i zwrócić false, a remove() sprząta tylko zarejestrowane
+            $snapshot->copies[$file] = "{$dir}/{$i}.csv";
 
-            if (!is_readable($file) || !copy($file, $copy)) {
+            if (!is_readable($file) || !copy($file, $snapshot->copies[$file])) {
                 $snapshot->remove();
                 throw new \RuntimeException("Nie da się skopiować: {$file}");
             }
-
-            $snapshot->copies[$file] = $copy;
         }
 
         return $snapshot;
@@ -57,11 +56,15 @@ final class InputSnapshot
 
     public function remove(): void
     {
-        foreach ($this->copies as $copy) {
-            @unlink($copy);
+        // kopii, której copy() nie zdążył założyć, nie ma na dysku
+        foreach (array_filter($this->copies, is_file(...)) as $copy) {
+            unlink($copy);
         }
 
         $this->copies = [];
-        @rmdir($this->dir);
+
+        if (is_dir($this->dir)) {
+            rmdir($this->dir);
+        }
     }
 }
