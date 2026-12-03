@@ -48,3 +48,22 @@ it('suggests without a warning when every row agrees', function (): void {
     expect($suggestion->seasonId)->toBe(1)
         ->and($suggestion->needsAttention)->toBeFalse();
 });
+
+it('fixes the unclassified season for a model whose rows are all seasonless vehicle types', function (string $type): void {
+    $suggestion = SeasonSuggestion::forModel(['seasons' => ['zimowa' => 2], 'vehicle_types' => [$type => 2]], SEASONS, vehicleTypeShortcuts());
+
+    expect($suggestion->seasonId)->toBe(4)
+        ->and($suggestion->fixed)->toBeTrue()
+        ->and($suggestion->needsAttention)->toBeFalse();
+})->with(['C', 'R', 'P', 'M', 'Q', 'G', 'S']);
+
+it('leaves the choice for passenger, van and 4x4 rows', function (string $type): void {
+    $suggestion = SeasonSuggestion::forModel(['seasons' => ['zimowa' => 2], 'vehicle_types' => [$type => 2]], SEASONS, vehicleTypeShortcuts());
+
+    expect($suggestion->seasonId)->toBe(2)
+        ->and($suggestion->fixed)->toBeFalse();
+})->with(['O', 'D', 'T']);
+
+it('does not fix the season when a row has no or an unknown vehicle type', function (array $types): void {
+    expect(SeasonSuggestion::forModel(['vehicle_types' => $types], SEASONS, vehicleTypeShortcuts())->fixed)->toBeFalse();
+})->with([[['M' => 2, '' => 1]], [['M' => 2, 'X' => 1]], [[]]]);

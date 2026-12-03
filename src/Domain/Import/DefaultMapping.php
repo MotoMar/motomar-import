@@ -31,9 +31,10 @@ final readonly class DefaultMapping
      * @param list<string>                                $producerNames    producenci wszystkich wierszy pliku — także tych bez modelu, których `extractUniqueModels()` nie zwraca, a import i tak by założył
      * @param array<string, list<array<string, mixed>>>   $treadsByProducer nazwa producenta → `TireRepository::treadsByProducer()`; brak klucza = producenta nie ma w bazie
      * @param array<int, array<string, mixed>>            $seasons          z `TireRepository::allSeasons()`
-     * @param array<string, int>                          $seasonOverrides  klucz mapowania (`Producent|Model`) → id sezonu
+     * @param array<string, int>                          $vehicleTypeShortcuts z `Bootstrap::vehicleTypeShortcuts()`
+     * @param array<string, int>                          $seasonOverrides  klucz mapowania (`Producent|Model`) → id sezonu; model bez sezonu go nie bierze, jak w kroku 3
      */
-    public static function build(array $models, array $producerNames, array $treadsByProducer, array $seasons, array $seasonOverrides = []): self
+    public static function build(array $models, array $producerNames, array $treadsByProducer, array $seasons, array $vehicleTypeShortcuts, array $seasonOverrides = []): self
     {
         $mapping  = [];
         $problems = [];
@@ -84,11 +85,9 @@ final readonly class DefaultMapping
                 continue;
             }
 
-            $counts   = RowField::normalise(is_array($model['seasons'] ?? null) ? $model['seasons'] : []);
-            $seasonId = $seasonOverrides[$key] ?? SeasonSuggestion::from(
-                array_map(static fn (mixed $count): int => is_int($count) ? $count : 0, $counts),
-                $seasons,
-            )->seasonId;
+            $counts     = RowField::normalise(is_array($model['seasons'] ?? null) ? $model['seasons'] : []);
+            $suggestion = SeasonSuggestion::forModel($model, $seasons, $vehicleTypeShortcuts);
+            $seasonId   = $suggestion->fixed ? $suggestion->seasonId : ($seasonOverrides[$key] ?? $suggestion->seasonId);
 
             if ($seasonId === null) {
                 $given      = $counts === [] ? 'plik nie podaje sezonu' : 'plik podaje ' . json_encode($counts, JSON_UNESCAPED_UNICODE);

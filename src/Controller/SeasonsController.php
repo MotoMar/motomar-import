@@ -41,14 +41,12 @@ final class SeasonsController
         $models    = $this->session->readArray($uuid, 'models');
         $suggestions = [];
 
-        foreach (array_keys($newModels) as $key) {
-            $model  = RowField::normalise(is_array($models[$key] ?? null) ? $models[$key] : []);
-            $counts = RowField::normalise(is_array($model['seasons'] ?? null) ? $model['seasons'] : []);
+        $shortcuts = Bootstrap::vehicleTypeShortcuts();
 
-            $suggestions[$key] = SeasonSuggestion::from(
-                array_map(static fn (mixed $count): int => is_int($count) ? $count : 0, $counts),
-                $seasons,
-            );
+        foreach (array_keys($newModels) as $key) {
+            $model = RowField::normalise(is_array($models[$key] ?? null) ? $models[$key] : []);
+
+            $suggestions[$key] = SeasonSuggestion::forModel($model, $seasons, $shortcuts);
         }
 
         require dirname(__DIR__, 2) . '/templates/step3.php';
@@ -71,6 +69,9 @@ final class SeasonsController
         }
 
         $mapping        = $this->session->readArray($uuid, 'mapping');
+        $models         = $this->session->readArray($uuid, 'models');
+        $seasons        = $this->repo->allSeasons();
+        $shortcuts      = Bootstrap::vehicleTypeShortcuts();
         $seasonPost     = Request::postArray('season');
         $modelNamePost  = Request::postArray('model_name');
 
@@ -85,8 +86,14 @@ final class SeasonsController
                 continue;
             }
 
-            $modelName = RowField::text($entry, 'model_name');
-            $seasonId = RowField::integer($seasonPost, (string) $key);
+            $modelName  = RowField::text($entry, 'model_name');
+            $suggestion = SeasonSuggestion::forModel(
+                RowField::normalise(is_array($models[$key] ?? null) ? $models[$key] : []),
+                $seasons,
+                $shortcuts,
+            );
+            // kafelki modelu bez sezonu są wyłączone i nic nie wysyłają
+            $seasonId = $suggestion->fixed ? (int) $suggestion->seasonId : RowField::integer($seasonPost, (string) $key);
 
             if ($seasonId <= 0) {
                 $_SESSION['_flash_error'] = "Nie przypisano sezonu dla modelu: {$modelName}";

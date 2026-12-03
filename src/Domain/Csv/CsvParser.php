@@ -120,11 +120,12 @@ final class CsvParser
     }
 
     /**
-     * Unikalne pary (producent, model) z liczbą wierszy i z tym, ile wierszy
-     * modelu podaje który sezon (małymi literami, puste pominięte).
+     * Unikalne pary (producent, model) z liczbą wierszy, z tym, ile wierszy
+     * modelu podaje który sezon (małymi literami, puste pominięte), i ile
+     * wierszy ma który skrót `rodzaj` (pusty też się liczy).
      *
      * @param  TireRow[] $rows
-     * @return array<string, array{producer_name: string, model_name: string, count: int, seasons: array<string, int>}>
+     * @return array<string, array{producer_name: string, model_name: string, count: int, seasons: array<string, int>, vehicle_types: array<string, int>}>
      */
     public function extractUniqueModels(array $rows): array
     {
@@ -143,10 +144,13 @@ final class CsvParser
                     'model_name'    => $row->modelName,
                     'count'         => 0,
                     'seasons'       => [],
+                    'vehicle_types' => [],
                 ];
             }
 
             ++$models[$key]['count'];
+            $type = $row->vehicleTypeShortcut;
+            $models[$key]['vehicle_types'][$type] = ($models[$key]['vehicle_types'][$type] ?? 0) + 1;
 
             if ($row->season !== '') {
                 $season = mb_strtolower($row->season);
