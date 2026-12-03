@@ -85,6 +85,8 @@ dają temu samemu nowemu modelowi różne sezony, odpadają wszystkie, bo z `--a
 kolejny wiersz trafiłby na bieżnik założony przez pierwszy i dostał jego sezon
 (review PR #15). „Ten sam model” to producent po id z bazy (`Avon` i `Ａｖｏｎ`
 to jedno id) i nazwa bez względu na wielkość liter, także w obrębie jednego pliku.
+Kontrola, podgląd i import czytają kopie plików zrobione na starcie
+(`InputSnapshot`), więc plik podmieniony w trakcie przebiegu nie ominie kontroli.
 W `import_history` zapisuje się jako `cli`.
 
 ## Niezmienniki pilnowane testami
