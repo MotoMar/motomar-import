@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Bootstrap;
 use App\Domain\Import\DefaultMapping;
 use App\Domain\Tire\TireRepository;
 use Medoo\Medoo;
@@ -12,12 +11,15 @@ function seasonsFromRepository(): array
 {
     $pdo = new PDO('sqlite::memory:');
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    $pdo->exec('CREATE TABLE tires_seasons (id INTEGER PRIMARY KEY, season TEXT)');
+    // bez klucza na `id`: przy `rowid` albo indeksie SQLite oddaje `id IN (…)` po kolei i sortowanie nie ma czego naprawiać
+    $pdo->exec('CREATE TABLE tires_seasons (id INT, season TEXT)');
     // kolejność wstawiania jak w motomar_dev: id nie idą po kolei
     $pdo->exec("INSERT INTO tires_seasons VALUES (3, 'Całoroczna'), (1, 'Letnia'), (4, 'Nieklasyfikowana sezonowo'), (2, 'Zimowa')");
-    (new ReflectionProperty(Bootstrap::class, 'db'))->setValue(null, new Medoo(['type' => 'sqlite', 'pdo' => $pdo]));
+    // bez konstruktora, który bierze połączenie z Bootstrap: test nie zostawia SQLite kolejnym
+    $repository = (new ReflectionClass(TireRepository::class))->newInstanceWithoutConstructor();
+    (new ReflectionProperty(TireRepository::class, 'db'))->setValue($repository, new Medoo(['type' => 'sqlite', 'pdo' => $pdo]));
 
-    return (new TireRepository())->allSeasons();
+    return $repository->allSeasons();
 }
 
 it('offers the unclassified season after the three passenger seasons', function (): void {
