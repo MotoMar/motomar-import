@@ -29,6 +29,7 @@ use App\Domain\Import\ImportAborted;
 use App\Domain\Import\ImportHistoryRepository;
 use App\Domain\Import\ImportRunner;
 use App\Domain\Import\ImportSession;
+use App\Domain\Import\InputSnapshot;
 use App\Domain\Tire\ImportProcessor;
 use App\Domain\Tire\RowField;
 use App\Domain\Tire\TireRepository;
@@ -102,6 +103,17 @@ $parser = new CsvParser();
 $processor = new ImportProcessor($repo, Bootstrap::logger());
 $shortcuts = Bootstrap::vehicleTypeShortcuts();
 $files = array_values(array_unique($files));
+
+// kontrola konfliktów, podgląd i import czytają tę samą kopię: plik podmieniony
+// w trakcie przebiegu nie dojdzie do zapisu z pominięciem kontroli
+try {
+    $snapshot = InputSnapshot::take($files);
+} catch (RuntimeException $e) {
+    fwrite(STDERR, $e->getMessage() . PHP_EOL);
+    exit(1);
+}
+
+register_shutdown_function($snapshot->remove(...));
 $producerIds = [];
 
 /**
@@ -126,13 +138,13 @@ $plan = static function (array $rows, array $models) use ($repo, $seasons, $shor
 
 // plan wszystkich plików na stanie bazy sprzed zapisu: z --apply kolejny plik widzi
 // bieżniki założone przez poprzedni, więc sprzeczne sezony trzeba złapać tu;
-// wierszy nie trzymamy (241 cenników Enisa: 110 MiB zamiast 12, review PR #15), drugi przebieg czyta plik od nowa
+// wierszy nie trzymamy (241 cenników Enisa: 110 MiB zamiast 12, review PR #15), drugi przebieg czyta kopię od nowa
 $plans = [];
 $rejected = [];
 
 foreach ($files as $file) {
     try {
-        $rows = $parser->parseFile($file);
+        $rows = $parser->parseFile($snapshot->path($file));
     } catch (RuntimeException $e) {
         $rejected[$file] = ['nie da się sparsować: ' . $e->getMessage()];
         continue;
@@ -165,17 +177,12 @@ $done = 0;
 printf("Baza: %s, %d plików, %s\n\n", is_string($_ENV['DB_NAME'] ?? null) ? $_ENV['DB_NAME'] : '?', count($files), $apply ? 'ZAPIS' : 'tylko plan (bez --apply)');
 
 foreach ($files as $file) {
-    try {
-        $rows = isset($plans[$file]) ? $parser->parseFile($file) : null;
-    } catch (RuntimeException $e) {
-        $rejected[$file] = ['nie da się sparsować: ' . $e->getMessage()];
-        $rows = null;
-    }
-
-    if ($rows === null) {
+    if (!isset($plans[$file])) {
         printf("== %s: ODRZUCONY — %s\n", $file, $rejected[$file][0] ?? '?');
         continue;
     }
+
+    $rows = $parser->parseFile($snapshot->path($file));
 
     $models = $parser->extractUniqueModels($rows);
     // z --apply mapowanie od nowa, bo poprzedni plik mógł założyć bieżnik; odrzucenie z planu
@@ -193,7 +200,7 @@ foreach ($files as $file) {
         continue;
     }
 
-    $preview = $processor->preview($file, $default->mapping);
+    $preview = $processor->preview($snapshot->path($file), $default->mapping);
     printf(
         "== %s: %d wierszy — nowe %d, istniejące %d, pominięte %d | modele: %d, w tym nowe %d\n",
         $file, count($rows), $preview['will_create'], $preview['will_update'], $preview['will_skip'], count($models), count($new),
@@ -213,7 +220,7 @@ foreach ($files as $file) {
 
     for ($attempt = 1; ; ++$attempt) {
         try {
-            $stats = $runner->run($uuid, $file, $default->mapping, ImportRunner::DEFAULT_OPTIONS, [], 'cli');
+            $stats = $runner->run($uuid, $snapshot->path($file), $default->mapping, ImportRunner::DEFAULT_OPTIONS, [], 'cli');
             break;
         } catch (ImportAborted $e) {
             if ($attempt > $retries) {

@@ -118,12 +118,15 @@ final readonly class DefaultMapping
     /**
      * Nowe modele, którym pliki jednego przebiegu dają różne sezony.
      *
-     * Pierwszy zapisany wiersz zakłada bieżnik, a kolejne — w tym samym albo
-     * w następnym pliku — trafiają już na istniejący i dziedziczą jego sezon: bez
-     * tej kontroli sezon ustalałaby kolejność wierszy i plików, a plan nie
-     * zgadzałby się z zapisem (review PR #15). Bieżnik to ten sam, co znajdzie
-     * `build()`: producent po id z bazy (`producerByName()` porównuje w kolacji,
-     * więc dwie pisownie dają jednego producenta) i nazwa bez względu na wielkość liter.
+     * Między plikami: pierwszy zapisany plik zakłada bieżnik, a następny mapuje
+     * się już na istniejący i dziedziczy jego sezon, więc sezon ustalałaby
+     * kolejność plików, a plan nie zgadzałby się z zapisem (review PR #15).
+     * W jednym pliku dwie pisownie modelu to dwa wpisy mapowania i
+     * `ImportRunner::createNewTreads()` zakłada bieżnik dla każdego — tego nic
+     * tu nie scala; kontrola pilnuje tylko, żeby nie dostały różnych sezonów.
+     * Bieżnik to ten sam, co znajdzie `build()`: producent po id z bazy
+     * (`producerByName()` porównuje w kolacji, więc dwie pisownie dają jednego
+     * producenta) i nazwa bez względu na wielkość liter.
      *
      * @param array<string, self> $plans       nazwa pliku → plan liczony na stanie bazy sprzed przebiegu
      * @param array<string, int>  $producerIds nazwa producenta z pliku → id z `producerByName()`
