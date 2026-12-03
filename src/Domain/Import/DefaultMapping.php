@@ -118,17 +118,20 @@ final readonly class DefaultMapping
     /**
      * Nowe modele, którym pliki jednego przebiegu dają różne sezony.
      *
-     * Pierwszy zapisany plik zakłada bieżnik, a kolejny trafia już na istniejący
-     * i dziedziczy jego sezon: bez tej kontroli sezon ustalałaby kolejność plików
-     * i plan nie zgadzałby się z zapisem (review PR #15). Modele porównujemy tak,
-     * jak `build()` szuka bieżnika: nazwa bez względu na wielkość liter.
+     * Pierwszy zapisany wiersz zakłada bieżnik, a kolejne — w tym samym albo
+     * w następnym pliku — trafiają już na istniejący i dziedziczą jego sezon: bez
+     * tej kontroli sezon ustalałaby kolejność wierszy i plików, a plan nie
+     * zgadzałby się z zapisem (review PR #15). Bieżnik to ten sam, co znajdzie
+     * `build()`: producent po id z bazy (`producerByName()` porównuje w kolacji,
+     * więc dwie pisownie dają jednego producenta) i nazwa bez względu na wielkość liter.
      *
-     * @param array<string, self>   $plans       nazwa pliku → plan liczony na stanie bazy sprzed przebiegu
-     * @param array<int, string>    $seasonNames id sezonu → nazwa, do komunikatu
+     * @param array<string, self> $plans       nazwa pliku → plan liczony na stanie bazy sprzed przebiegu
+     * @param array<string, int>  $producerIds nazwa producenta z pliku → id z `producerByName()`
+     * @param array<int, string>  $seasonNames id sezonu → nazwa, do komunikatu
      *
      * @return array<string, list<string>> nazwa pliku → problemy; plik z problemem nie może iść, inaczej konflikt wróci przy zapisie
      */
-    public static function seasonConflicts(array $plans, array $seasonNames): array
+    public static function seasonConflicts(array $plans, array $producerIds, array $seasonNames): array
     {
         $decisions = [];
 
@@ -136,28 +139,29 @@ final readonly class DefaultMapping
             foreach ($plan->newModels() as $model) {
                 $producerName = RowField::text($model, 'producer_name');
                 $modelName    = RowField::text($model, 'model_name');
-                $identity     = mb_strtolower($producerName) . '|' . strtolower($modelName);
+                $producer     = isset($producerIds[$producerName]) ? "#{$producerIds[$producerName]}" : mb_strtolower($producerName);
+                $identity     = $producer . '|' . strtolower($modelName);
+                $seasonId     = RowField::integer($model, 'season_id');
 
                 $decisions[$identity]['label'] ??= "{$producerName} / {$modelName}";
-                $decisions[$identity]['files'][$file] = RowField::integer($model, 'season_id');
+                $decisions[$identity]['seen']["{$file}\0{$seasonId}"] = [$file, $seasonId];
             }
         }
 
         $problems = [];
 
         foreach ($decisions as $decision) {
-            if (count(array_unique($decision['files'])) < 2) {
+            if (count(array_unique(array_column($decision['seen'], 1))) < 2) {
                 continue;
             }
 
             $seen = implode(', ', array_map(
-                static fn (string $file, int $seasonId): string => "{$file}: " . ($seasonNames[$seasonId] ?? "sezon {$seasonId}"),
-                array_keys($decision['files']),
-                $decision['files'],
+                static fn (array $s): string => "{$s[0]}: " . ($seasonNames[$s[1]] ?? "sezon {$s[1]}"),
+                array_values($decision['seen']),
             ));
 
-            foreach (array_keys($decision['files']) as $file) {
-                $problems[$file][] = "{$decision['label']}: pliki dają nowemu modelowi różne sezony ({$seen}); rozstrzygnij to --season";
+            foreach (array_unique(array_column($decision['seen'], 0)) as $file) {
+                $problems[$file][] = "{$decision['label']}: wiersze dają nowemu modelowi różne sezony ({$seen}); rozstrzygnij to --season";
             }
         }
 
