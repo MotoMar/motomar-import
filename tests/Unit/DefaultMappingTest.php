@@ -146,18 +146,37 @@ it('does not report --season as ignored when the model takes it', function (): v
 });
 
 /**
+ * Plan jednego pliku z nowymi modelami, w kolejności wierszy.
+ *
+ * @param list<array{0: string, 1: string, 2: array<string, int>}> $rows      producent, model, typy pojazdów
+ * @param array<string, int>                                      $overrides
+ */
+function newModelsPlan(array $rows, array $overrides = []): DefaultMapping
+{
+    $models = [];
+
+    foreach ($rows as [$producer, $model, $vehicleTypes]) {
+        $models["{$producer}|{$model}"] = csvModel($producer, $model, [], $vehicleTypes);
+    }
+
+    $producers = array_values(array_unique(array_column($rows, 0)));
+
+    return DefaultMapping::build($models, $producers, array_fill_keys($producers, []), mappingSeasons(), vehicleTypeShortcuts(), $overrides);
+}
+
+/**
  * @param array<string, int> $vehicleTypes
  * @param array<string, int> $overrides
  */
 function avonPlan(string $model, array $vehicleTypes, array $overrides = []): DefaultMapping
 {
-    return DefaultMapping::build(
-        ["Avon|{$model}" => csvModel('Avon', $model, [], $vehicleTypes)],
-        ['Avon'],
-        ['Avon' => []],
-        mappingSeasons(), vehicleTypeShortcuts(),
-        $overrides,
-    );
+    return newModelsPlan([['Avon', $model, $vehicleTypes]], $overrides);
+}
+
+/** @return array<string, int> */
+function avonProducerIds(): array
+{
+    return ['Avon' => 3];
 }
 
 /** @return array<int, string> */
@@ -166,7 +185,6 @@ function conflictSeasonNames(): array
     return [1 => 'Letnia', 2 => 'Zimowa', 3 => 'Całoroczna', 4 => 'Nieklasyfikowana sezonowo'];
 }
 
-/** @param list<string> $order */
 it('rejects both files that give one new model different seasons, in either order', function (array $order): void {
     // review PR #15: plik moto daje 4, plik z wierszem osobowym bierze Zimową z --season, a przy zapisie drugi dziedziczyłby sezon pierwszego
     $types = ['moto.csv' => ['M' => 1], 'mixed.csv' => ['O' => 1]];
@@ -176,7 +194,7 @@ it('rejects both files that give one new model different seasons, in either orde
         $plans[$file] = avonPlan('AM43', $types[$file], ['Avon|AM43' => 2]);
     }
 
-    $conflicts = DefaultMapping::seasonConflicts($plans, conflictSeasonNames());
+    $conflicts = DefaultMapping::seasonConflicts($plans, avonProducerIds(), conflictSeasonNames());
 
     expect(array_keys($conflicts))->toEqualCanonicalizing(['moto.csv', 'mixed.csv'])
         ->and($conflicts['moto.csv'][0])->toContain('Avon / AM43')
@@ -192,7 +210,7 @@ it('matches a new model across files regardless of the case of its name', functi
     $conflicts = DefaultMapping::seasonConflicts([
         'a.csv' => avonPlan('AM43', ['M' => 1]),
         'b.csv' => avonPlan('am43', ['O' => 1], ['Avon|am43' => 1]),
-    ], conflictSeasonNames());
+    ], avonProducerIds(), conflictSeasonNames());
 
     expect(array_keys($conflicts))->toBe(['a.csv', 'b.csv']);
 });
@@ -202,9 +220,49 @@ it('lets files through when they agree on the season of a new model', function (
         'moto.csv'    => avonPlan('AM43', ['M' => 1]),
         'skutery.csv' => avonPlan('AM43', ['S' => 2]),
         'mixed.csv'   => avonPlan('AM43', ['O' => 1], ['Avon|AM43' => 4]),
-    ], conflictSeasonNames());
+    ], avonProducerIds(), conflictSeasonNames());
 
     expect($conflicts)->toBe([]);
+});
+
+it('treats two spellings of a producer that the database resolves to one id as one producer', function (): void {
+    // review PR #15: producerByName() porównuje w kolacji, więc „Ａｖｏｎ” to Avon id 3, a zapis idzie po id
+    $conflicts = DefaultMapping::seasonConflicts([
+        'a.csv' => newModelsPlan([['Avon', 'AM43', ['M' => 1]]]),
+        'b.csv' => newModelsPlan([['Ａｖｏｎ', 'AM43', ['O' => 1]]], ['Ａｖｏｎ|AM43' => 2]),
+    ], ['Avon' => 3, 'Ａｖｏｎ' => 3], conflictSeasonNames());
+
+    expect(array_keys($conflicts))->toBe(['a.csv', 'b.csv']);
+});
+
+it('keeps producers with different ids apart even when their models share a name', function (): void {
+    $conflicts = DefaultMapping::seasonConflicts([
+        'a.csv' => newModelsPlan([['Avon', 'AM43', ['M' => 1]]]),
+        'b.csv' => newModelsPlan([['Anlas', 'AM43', ['O' => 1]]], ['Anlas|AM43' => 2]),
+    ], ['Avon' => 3, 'Anlas' => 9], conflictSeasonNames());
+
+    expect($conflicts)->toBe([]);
+});
+
+it('sees a conflict between two spellings of a new model in one file, whatever their order', function (bool $motoFirst): void {
+    // review PR #15: druga decyzja w pliku nadpisywała pierwszą i plik B z tym samym sezonem co ostatnia przechodził
+    $rows = [['Avon', 'AM43', ['M' => 1]], ['Avon', 'am43', ['O' => 1]]];
+    $conflicts = DefaultMapping::seasonConflicts([
+        'a.csv' => newModelsPlan($motoFirst ? $rows : array_reverse($rows), ['Avon|am43' => 2]),
+        'b.csv' => newModelsPlan([['Avon', 'AM43', ['O' => 1]]], ['Avon|AM43' => 2]),
+    ], avonProducerIds(), conflictSeasonNames());
+
+    expect(array_keys($conflicts))->toBe(['a.csv', 'b.csv'])
+        ->and($conflicts['a.csv'][0])->toContain('a.csv: Nieklasyfikowana sezonowo')
+        ->and($conflicts['a.csv'][0])->toContain('a.csv: Zimowa');
+})->with(['moto row first' => [true], 'passenger row first' => [false]]);
+
+it('sees a conflict inside a single file', function (): void {
+    $conflicts = DefaultMapping::seasonConflicts([
+        'a.csv' => newModelsPlan([['Avon', 'AM43', ['M' => 1]], ['Avon', 'am43', ['O' => 1]]], ['Avon|am43' => 2]),
+    ], avonProducerIds(), conflictSeasonNames());
+
+    expect(array_keys($conflicts))->toBe(['a.csv']);
 });
 
 it('lets a model with passenger rows among motorcycle rows choose its season', function (): void {

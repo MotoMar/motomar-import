@@ -102,12 +102,13 @@ $parser = new CsvParser();
 $processor = new ImportProcessor($repo, Bootstrap::logger());
 $shortcuts = Bootstrap::vehicleTypeShortcuts();
 $files = array_values(array_unique($files));
+$producerIds = [];
 
 /**
  * @param TireRow[]               $rows
  * @param array<array-key, mixed> $models
  */
-$plan = static function (array $rows, array $models) use ($repo, $seasons, $shortcuts, $overrides): DefaultMapping {
+$plan = static function (array $rows, array $models) use ($repo, $seasons, $shortcuts, $overrides, &$producerIds): DefaultMapping {
     $producerNames = array_values(array_unique(array_map(static fn (TireRow $row): string => $row->producerName, $rows)));
     $treadsByProducer = [];
 
@@ -115,7 +116,8 @@ $plan = static function (array $rows, array $models) use ($repo, $seasons, $shor
         $producer = $repo->producerByName($producerName);
 
         if ($producer !== null) {
-            $treadsByProducer[$producerName] = array_values($repo->treadsByProducer(RowField::integer($producer, 'id')));
+            $producerIds[$producerName] = RowField::integer($producer, 'id');
+            $treadsByProducer[$producerName] = array_values($repo->treadsByProducer($producerIds[$producerName]));
         }
     }
 
@@ -123,8 +125,8 @@ $plan = static function (array $rows, array $models) use ($repo, $seasons, $shor
 };
 
 // plan wszystkich plików na stanie bazy sprzed zapisu: z --apply kolejny plik widzi
-// bieżniki założone przez poprzedni, więc sprzeczne sezony trzeba złapać tu
-$parsed = [];
+// bieżniki założone przez poprzedni, więc sprzeczne sezony trzeba złapać tu;
+// wierszy nie trzymamy (241 cenników Enisa: 110 MiB zamiast 12, review PR #15), drugi przebieg czyta plik od nowa
 $plans = [];
 $rejected = [];
 
@@ -136,12 +138,14 @@ foreach ($files as $file) {
         continue;
     }
 
-    $parsed[$file] = ['rows' => $rows, 'models' => $parser->extractUniqueModels($rows)];
-    $plans[$file] = $plan($rows, $parsed[$file]['models']);
+    $plans[$file] = $plan($rows, $parser->extractUniqueModels($rows));
 }
+
+unset($rows);
 
 $conflicts = DefaultMapping::seasonConflicts(
     array_filter($plans, static fn (DefaultMapping $p): bool => $p->problems === []),
+    $producerIds,
     $seasonNames,
 );
 $used = [];
@@ -161,12 +165,19 @@ $done = 0;
 printf("Baza: %s, %d plików, %s\n\n", is_string($_ENV['DB_NAME'] ?? null) ? $_ENV['DB_NAME'] : '?', count($files), $apply ? 'ZAPIS' : 'tylko plan (bez --apply)');
 
 foreach ($files as $file) {
-    if (!isset($parsed[$file])) {
+    try {
+        $rows = isset($plans[$file]) ? $parser->parseFile($file) : null;
+    } catch (RuntimeException $e) {
+        $rejected[$file] = ['nie da się sparsować: ' . $e->getMessage()];
+        $rows = null;
+    }
+
+    if ($rows === null) {
         printf("== %s: ODRZUCONY — %s\n", $file, $rejected[$file][0] ?? '?');
         continue;
     }
 
-    ['rows' => $rows, 'models' => $models] = $parsed[$file];
+    $models = $parser->extractUniqueModels($rows);
     // z --apply mapowanie od nowa, bo poprzedni plik mógł założyć bieżnik; odrzucenie z planu
     // zostaje, inaczej plik czekający na sezon przeszedłby na bieżniku z cudzym sezonem
     $default = $apply ? $plan($rows, $models) : $plans[$file];

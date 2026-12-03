@@ -80,9 +80,11 @@ z `ExecuteController` — zmiana przebiegu importu w jednym miejscu dotyczy obu.
 Bez `--apply` tylko plan. Plik, przy którym kreator czekałby na człowieka
 (sezon nierozstrzygnięty, dwa bieżniki o tej nazwie, producent spoza bazy),
 jest odrzucany; sezon można podać `--season="Producent|Model=Zimowa"`.
-Plan wszystkich plików powstaje przed pierwszym zapisem: pliki, które dają temu
-samemu nowemu modelowi różne sezony, odpadają wszystkie, bo z `--apply` drugi
-plik trafiłby na bieżnik założony przez pierwszy i dostał jego sezon (review PR #15).
+Plan wszystkich plików powstaje przed pierwszym zapisem: pliki, których wiersze
+dają temu samemu nowemu modelowi różne sezony, odpadają wszystkie, bo z `--apply`
+kolejny wiersz trafiłby na bieżnik założony przez pierwszy i dostał jego sezon
+(review PR #15). „Ten sam model” to producent po id z bazy (`Avon` i `Ａｖｏｎ`
+to jedno id) i nazwa bez względu na wielkość liter, także w obrębie jednego pliku.
 W `import_history` zapisuje się jako `cli`.
 
 ## Niezmienniki pilnowane testami
