@@ -68,3 +68,26 @@ it('leaves no copies behind when one of the files cannot be copied', function ()
     unlink($file);
     rmdir($dir);
 });
+
+it('removes a partial copy when writing it fails halfway', function (): void {
+    // review PR #15: copy() potrafi zapisać część pliku i zwrócić false; limit rozmiaru pliku daje taki błąd naprawdę
+    [$dir, $file] = snapshotWorkspace();
+    file_put_contents($file, str_repeat(avonRow('M', ''), 400));
+
+    // osobny proces, bo limitu rozmiaru pliku nie da się cofnąć bez ryzyka dla reszty testów
+    $child = sprintf(
+        'require %s; pcntl_signal(SIGXFSZ, SIG_IGN); posix_setrlimit(POSIX_RLIMIT_FSIZE, 4096, POSIX_RLIMIT_INFINITY);'
+        . ' try { App\Domain\Import\InputSnapshot::take([%s], %s); echo "copied"; } catch (RuntimeException) { echo "failed"; }',
+        var_export(dirname(__DIR__, 2) . '/vendor/autoload.php', true),
+        var_export($file, true),
+        var_export($dir, true),
+    );
+    $output = shell_exec(escapeshellarg(PHP_BINARY) . ' -d display_errors=stderr -r ' . escapeshellarg($child) . ' 2>/dev/null');
+
+    expect(filesize($file))->toBeGreaterThan(4096)
+        ->and($output)->toBe('failed')
+        ->and(glob("{$dir}/motomar-import-*"))->toBe([]);
+
+    unlink($file);
+    rmdir($dir);
+})->skip(!function_exists('posix_setrlimit') || !function_exists('pcntl_signal'), 'potrzebne rozszerzenia posix i pcntl');
