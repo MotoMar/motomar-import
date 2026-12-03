@@ -9,6 +9,7 @@ use App\Request;
 use App\Bootstrap;
 use App\Csrf;
 use App\Domain\Import\ImportSession;
+use App\Domain\Import\SeasonAssignment;
 use App\Domain\Import\SeasonSuggestion;
 use App\Domain\Tire\TireRepository;
 
@@ -68,49 +69,22 @@ final class SeasonsController
             return;
         }
 
-        $mapping        = $this->session->readArray($uuid, 'mapping');
-        $models         = $this->session->readArray($uuid, 'models');
-        $seasons        = $this->repo->allSeasons();
-        $shortcuts      = Bootstrap::vehicleTypeShortcuts();
-        $seasonPost     = Request::postArray('season');
-        $modelNamePost  = Request::postArray('model_name');
+        $result = SeasonAssignment::apply(
+            $this->session->readArray($uuid, 'mapping'),
+            $this->session->readArray($uuid, 'models'),
+            $this->repo->allSeasons(),
+            Bootstrap::vehicleTypeShortcuts(),
+            Request::postArray('season'),
+            Request::postArray('model_name'),
+        );
 
-        foreach ($mapping as $key => &$entry) {
-            if (!is_array($entry)) {
-                continue;
-            }
-
-            $entry = RowField::normalise($entry);
-
-            if (!RowField::flag($entry, 'is_new')) {
-                continue;
-            }
-
-            $modelName  = RowField::text($entry, 'model_name');
-            $suggestion = SeasonSuggestion::forModel(
-                RowField::normalise(is_array($models[$key] ?? null) ? $models[$key] : []),
-                $seasons,
-                $shortcuts,
-            );
-            // kafelki modelu bez sezonu są wyłączone i nic nie wysyłają
-            $seasonId = $suggestion->fixed ? (int) $suggestion->seasonId : RowField::integer($seasonPost, (string) $key);
-
-            if ($seasonId <= 0) {
-                $_SESSION['_flash_error'] = "Nie przypisano sezonu dla modelu: {$modelName}";
-                $this->redirect('seasons');
-                return;
-            }
-
-            $editedName = trim(RowField::text($modelNamePost, (string) $key));
-            if ($editedName !== '') {
-                $entry['model_name'] = mb_substr($editedName, 0, 120);
-            }
-
-            $entry['season_id'] = $seasonId;
+        if ($result['unassigned'] !== null) {
+            $_SESSION['_flash_error'] = "Nie przypisano sezonu dla modelu: {$result['unassigned']}";
+            $this->redirect('seasons');
+            return;
         }
-        unset($entry);
 
-        $this->session->write($uuid, 'mapping', $mapping);
+        $this->session->write($uuid, 'mapping', $result['mapping']);
         $this->session->setStep(4);
 
         Bootstrap::logger()->info('Seasons assigned', ['uuid' => $uuid]);
