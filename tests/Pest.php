@@ -38,3 +38,15 @@ function dictionary(): DictionaryMatcher
 {
     return DictionaryMatcher::fromCodes(dictionaryCodes());
 }
+
+/**
+ * `vehicle_type_shortcuts` z prawdziwej konfiguracji: reguła sezonu stoi na tym, który skrót daje który typ.
+ *
+ * @return array<string, int>
+ */
+function vehicleTypeShortcuts(): array
+{
+    $config = require __DIR__ . '/../config/app.php';
+
+    return $config['vehicle_type_shortcuts'];
+}

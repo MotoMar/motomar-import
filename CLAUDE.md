@@ -175,7 +175,7 @@ Kontrakty, które parser egzekwuje albo na których polega import:
 | `halas` | same cyfry, `72` | — |
 | `eprel` | sam numer | w wielu cennikach jest tylko w URL-u `…/qr/<numer>` |
 | `netto` | puste | ceny katalogowej nigdzie nie pokazujemy; puste = `update_price` pomija wiersz, nowa opona dostaje `price` 0 |
-| `sezon` | nazwa z `tires_seasons`: `Letnia`, `Zimowa`, `Całoroczna`, a dla moto, ciężarowych, rolniczych i przemysłowych `Nieklasyfikowana sezonowo` (id 4, AKN-998); puste albo brak kolumny = brak podpowiedzi | krok 3 zaznacza dla nowego modelu sezon, który podaje najwięcej jego wierszy; remis albo nieznana nazwa nie zaznacza nic, rozbieżność pokazuje liczby. Sezon to cecha bieżnika — przy istniejącym modelu plik nic nie zmienia |
+| `sezon` | nazwa z `tires_seasons`: `Letnia`, `Zimowa`, `Całoroczna`, `Nieklasyfikowana sezonowo`; puste albo brak kolumny = brak podpowiedzi | krok 3 zaznacza dla nowego modelu sezon, który podaje najwięcej jego wierszy; remis albo nieznana nazwa nie zaznacza nic, rozbieżność pokazuje liczby. Sezon to cecha bieżnika — przy istniejącym modelu plik nic nie zmienia. Model, którego wszystkie wiersze mają `rodzaj` typu 4–10 (C, R, P, M, Q, G, S), dostaje `Nieklasyfikowana sezonowo` bez wyboru — kolumna i `--season` nic tu nie zmieniają (`SeasonSuggestion::forModel`, AKN-1000) |
 
 Opony C (dostawcze) dostają `C` w `inne`, nie w rozmiarze — tak leżą istniejące
 w bazie (`other = C;3PMSF;M+S`, rozmiar `195/80R15`).

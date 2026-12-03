@@ -120,7 +120,8 @@ it('counts unique producer and model pairs', function (): void {
     expect($models)->toHaveCount(6)
         ->and($models['Bridgestone|Potenza Sport']['count'])->toBe(2)
         ->and($models['Hankook|iON ST AS IH61']['count'])->toBe(1)
-        ->and($models['Bridgestone|Potenza Sport']['producer_name'])->toBe('Bridgestone');
+        ->and($models['Bridgestone|Potenza Sport']['producer_name'])->toBe('Bridgestone')
+        ->and($models['Bridgestone|Potenza Sport']['vehicle_types'])->toBe(['O' => 2]);
 });
 
 it('leaves out rows with no producer or no model', function (): void {

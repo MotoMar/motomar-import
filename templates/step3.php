@@ -62,8 +62,9 @@ ob_start();
                     <tbody>
                         <?php foreach ($newModels as $key => $model):
                             $suggestion  = $suggestions[$key] ?? null;
-                            // wybór z poprzedniego wejścia w krok 3 wygrywa z podpowiedzią z pliku
-                            $chosen      = (int) ($model['season_id'] ?? 0) ?: $suggestion?->seasonId;
+                            $fixed       = $suggestion?->fixed ?? false;
+                            // wybór z poprzedniego wejścia w krok 3 wygrywa z podpowiedzią z pliku, ale nie z modelem bez sezonu
+                            $chosen      = $fixed ? $suggestion?->seasonId : ((int) ($model['season_id'] ?? 0) ?: $suggestion?->seasonId);
                             $encodedKey  = htmlspecialchars($key, ENT_QUOTES, 'UTF-8');
                             $encodedProd = htmlspecialchars($model['producer_name'], ENT_QUOTES, 'UTF-8');
                             $encodedMod  = htmlspecialchars($model['model_name'], ENT_QUOTES, 'UTF-8');
@@ -91,22 +92,27 @@ ob_start();
                                             default => 'peer-checked:ring-slate-400 peer-checked:bg-slate-100',
                                         };
                                     ?>
-                                    <label for="<?= $inputId ?>" class="cursor-pointer" title="<?= $seasonName ?>">
+                                    <label for="<?= $inputId ?>" class="<?= $fixed ? 'cursor-not-allowed' : 'cursor-pointer' ?>" title="<?= $seasonName ?>">
                                         <input type="radio"
                                                id="<?= $inputId ?>"
                                                name="season[<?= $encodedKey ?>]"
                                                value="<?= $sid ?>"
                                                class="sr-only peer"
                                                <?= $chosen === $sid ? 'checked' : '' ?>
-                                               required>
+                                               <?= $fixed ? 'disabled' : 'required' ?>>
                                         <div class="min-w-16 h-16 rounded-xl border-2 border-base-300 ring-2 ring-transparent
                                                     transition-all <?= $ringClasses ?>
-                                                    hover:border-base-400">
+                                                    <?= $fixed ? ($chosen === $sid ? '' : 'opacity-30') : 'hover:border-base-400' ?>">
                                             <?= $seasonIcon($sid, $season['season']) ?>
                                         </div>
                                     </label>
                                     <?php endforeach; ?>
                                 </div>
+                                <?php if ($fixed): ?>
+                                <p class="text-xs text-base-content/60 text-center mt-1">
+                                    Opony tego typu nie mają sezonu
+                                </p>
+                                <?php endif; ?>
                                 <?php if ($suggestion?->needsAttention): ?>
                                 <p class="text-xs text-warning text-center mt-1">
                                     W pliku: <?= htmlspecialchars(implode(', ', array_map(

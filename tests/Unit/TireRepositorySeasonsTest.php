@@ -32,6 +32,7 @@ it('takes the unclassified season of a new motorcycle model from the file', func
         ['Kenda'],
         ['Kenda' => []],
         seasonsFromRepository(),
+        [],
     );
 
     expect($mapping->problems)->toBe([])

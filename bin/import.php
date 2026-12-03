@@ -100,6 +100,7 @@ $runner = null;
 $parser = new CsvParser();
 $processor = new ImportProcessor($repo, Bootstrap::logger());
 $used = [];
+$ignored = [];
 $rejected = [];
 $done = 0;
 
@@ -128,11 +129,17 @@ foreach ($files as $file) {
         }
     }
 
-    $default = DefaultMapping::build($models, $producerNames, $treadsByProducer, $seasons, $overrides);
+    $default = DefaultMapping::build($models, $producerNames, $treadsByProducer, $seasons, Bootstrap::vehicleTypeShortcuts(), $overrides);
     $new = $default->newModels();
 
     // sezon z --season liczy się tylko dla nowego modelu; istniejący ma swój
     $used += array_intersect_key($overrides, $new);
+
+    foreach (array_intersect_key($overrides, $new) as $key => $seasonId) {
+        if (RowField::integer($new[$key], 'season_id') !== $seasonId) {
+            $ignored[$key] = true;
+        }
+    }
 
     if ($rows === [] || $default->problems !== []) {
         $rejected[$name] = $rows === [] ? ['brak poprawnych wierszy'] : $default->problems;
@@ -192,6 +199,10 @@ foreach ($files as $file) {
 
 foreach (array_diff_key($overrides, $used) as $key => $_) {
     echo "\nUwaga: --season „{$key}” nie pasuje do żadnego nowego modelu w podanych plikach.\n";
+}
+
+foreach (array_keys($ignored) as $key) {
+    echo "\nUwaga: --season „{$key}” pominięty — opony tego modelu nie mają sezonu, dostaje „Nieklasyfikowana sezonowo”.\n";
 }
 
 printf("\n%s: %d, odrzucone: %d%s\n", $apply ? 'Zaimportowane' : 'Do importu', $apply ? $done : count($files) - count($rejected), count($rejected), $rejected === [] ? '' : ' (' . implode(', ', array_keys($rejected)) . ')');
